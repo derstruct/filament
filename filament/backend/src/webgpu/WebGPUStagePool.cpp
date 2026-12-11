@@ -44,6 +44,14 @@ wgpu::Buffer WebGPUStagePool::acquireBuffer(size_t requiredSize,
 }
 
 void WebGPUStagePool::recycleBuffer(wgpu::Buffer buffer) {
+    if constexpr (!FILAMENT_WEBGPU_MAPPED_STAGING) {
+        // Nothing to map: a Queue::WriteBuffer into the buffer is ordered after the submission
+        // that last read it.
+        utils::LockGuard const lock(mMutex);
+        mBuffers.insert({ buffer.GetSize(), buffer });
+        return;
+    }
+
     struct UserData final {
         wgpu::Buffer buffer;
         WebGPUStagePool* webGPUStagePool;
@@ -89,9 +97,11 @@ void WebGPUStagePool::gc() {
 wgpu::Buffer WebGPUStagePool::createNewBuffer(size_t bufferSize) {
     wgpu::BufferDescriptor descriptor{
         .label = "Filament WebGPU Staging Buffer",
-        .usage = wgpu::BufferUsage::MapWrite | wgpu::BufferUsage::CopySrc,
+        .usage = FILAMENT_WEBGPU_MAPPED_STAGING
+                         ? wgpu::BufferUsage::MapWrite | wgpu::BufferUsage::CopySrc
+                         : wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::CopySrc,
         .size = bufferSize,
-        .mappedAtCreation = true };
+        .mappedAtCreation = FILAMENT_WEBGPU_MAPPED_STAGING };
     return mDevice.CreateBuffer(&descriptor);
 }
 

@@ -41,6 +41,15 @@ constexpr wgpu::CallbackMode FILAMENT_WEBGPU_MAP_ASYNC_CALLBACK_MODE =
         wgpu::CallbackMode::AllowProcessEvents;
 #endif
 
+// Whether staging buffers are mapped to be written. In a browser, GPUBuffer.getMappedRange() can
+// be a synchronous round trip to the GPU process (WebKit), so under Emscripten staging buffers are
+// written with Queue::WriteBuffer instead, the way web engines upload buffer data.
+#if defined(__EMSCRIPTEN__)
+constexpr bool FILAMENT_WEBGPU_MAPPED_STAGING = false;
+#else
+constexpr bool FILAMENT_WEBGPU_MAPPED_STAGING = true;
+#endif
+
 // WebGPU requires that the source buffer of a writeBuffer call has a size that is a multiple of 4.
 constexpr size_t FILAMENT_WEBGPU_BUFFER_SIZE_MODULUS = 4;
 

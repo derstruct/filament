@@ -30,6 +30,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <memory>
 
 namespace filament::backend {
 
@@ -111,18 +112,32 @@ void WebGPUBufferBase::writeToBuffer(wgpu::Buffer const& target, uint32_t const 
 
     wgpu::Buffer stagingBuffer = webGPUStagePool->acquireBuffer(stagingBufferSize, submissionState);
 
-    void* mappedRange = stagingBuffer.GetMappedRange();
-    assert_invariant(mappedRange);
+    // An unmapped staging buffer is filled with Queue::WriteBuffer. That write happens before the
+    // current command buffer is submitted, so the copy below still runs in order with the
+    // commands already recorded.
+    std::unique_ptr<uint8_t[]> unmappedData;
+    uint8_t* destination;
+    if constexpr (FILAMENT_WEBGPU_MAPPED_STAGING) {
+        destination = static_cast<uint8_t*>(stagingBuffer.GetMappedRange());
+    } else {
+        unmappedData.reset(new uint8_t[stagingBufferSize]);
+        destination = unmappedData.get();
+    }
+    assert_invariant(destination);
 
-    fill(user, static_cast<uint8_t*>(mappedRange));
+    fill(user, destination);
 
     // Make sure the padded memory is set to 0 to have deterministic behaviors
     if (remainder != 0) {
-        uint8_t* paddingStart = static_cast<uint8_t*>(mappedRange) + size;
-        memset(paddingStart, 0, FILAMENT_WEBGPU_BUFFER_SIZE_MODULUS - remainder);
+        memset(destination + size, 0, FILAMENT_WEBGPU_BUFFER_SIZE_MODULUS - remainder);
     }
 
-    stagingBuffer.Unmap();
+    if constexpr (FILAMENT_WEBGPU_MAPPED_STAGING) {
+        stagingBuffer.Unmap();
+    } else {
+        webGPUQueueManager->getQueue().WriteBuffer(stagingBuffer, 0, destination,
+                stagingBufferSize);
+    }
 
     // Copy the staging buffer contents to the destination buffer.
     encoder.CopyBufferToBuffer(stagingBuffer, 0, target, byteOffset, stagingBufferSize);

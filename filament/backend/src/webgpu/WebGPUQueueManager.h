@@ -60,6 +60,10 @@ public:
     // Returns the command encoder for the current workload. Creates one if it doesn't exist.
     wgpu::CommandEncoder getCommandEncoder();
 
+    // A Queue::WriteBuffer through this queue happens before the current command buffer is
+    // submitted.
+    wgpu::Queue const& getQueue() const { return mQueue; }
+
     // Returns a shared pointer to the latest submission state.
     std::shared_ptr<WebGPUSubmissionState> getLatestSubmissionState();
 

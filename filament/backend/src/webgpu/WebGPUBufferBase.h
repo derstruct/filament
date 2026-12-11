@@ -56,7 +56,7 @@ protected:
 
     /**
      * Writes `size` bytes into `target` at `byteOffset` through a staging buffer. `fill` is called
-     * with a pointer to the mapped staging memory and must write exactly `size` bytes into it.
+     * with a pointer to the staging memory and must write exactly `size` bytes into it.
      * The write is padded with zeros to a multiple of 4 bytes, as required by WebGPU.
      * The same ordering caveat as updateGPUBuffer() applies.
      */
