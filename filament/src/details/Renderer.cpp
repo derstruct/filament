@@ -95,7 +95,13 @@ using namespace backend;
 
 FRenderer::FRenderer(FEngine& engine) :
         mEngine(engine),
+#if defined(__EMSCRIPTEN__)
+        // WebGL reports a fence as signaled only between browser tasks, and some browsers make
+        // every sync call a blocking round trip to their GPU process. The browser paces frames.
+        mFrameSkipper(2, engine.getBackend() != Backend::OPENGL),
+#else
         mFrameSkipper(),
+#endif
         mRenderTargetHandle(engine.getDefaultRenderTarget()),
         mFrameInfoManager(engine, engine.getDriverApi()),
 #if FILAMENT_LOG_FRAME_INFO

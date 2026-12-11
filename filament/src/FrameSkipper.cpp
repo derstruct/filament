@@ -33,8 +33,9 @@ namespace filament {
 using namespace utils;
 using namespace backend;
 
-FrameSkipper::FrameSkipper(size_t const latency) noexcept
-        : mLatency(std::clamp(latency, size_t(1), MAX_FRAME_LATENCY) - 1) {
+FrameSkipper::FrameSkipper(size_t const latency, bool const useFences) noexcept
+        : mLatency(std::clamp(latency, size_t(1), MAX_FRAME_LATENCY) - 1),
+          mUseFences(useFences) {
 }
 
 FrameSkipper::~FrameSkipper() noexcept = default;
@@ -70,6 +71,10 @@ bool FrameSkipper::shouldRenderFrame(DriverApi& driver) const noexcept {
 }
 
 void FrameSkipper::submitFrame(DriverApi& driver) noexcept {
+    if (!mUseFences) {
+        return;
+    }
+
     auto& fences = mDelayedFences;
     size_t const last = mLatency;
 

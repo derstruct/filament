@@ -59,8 +59,11 @@ public:
      *
      * A latency 3 allows the main thread, driver thread and GPU to overlap, each being able to
      * use up to 16ms (or whatever the refresh rate is).
+     *
+     * Without fences (useFences false), no frame is skipped because of the GPU, only the frames
+     * requested with skipNextFrames() are.
      */
-    explicit FrameSkipper(size_t latency = 2) noexcept;
+    explicit FrameSkipper(size_t latency = 2, bool useFences = true) noexcept;
     ~FrameSkipper() noexcept;
 
     void terminate(backend::DriverApi& driver) noexcept;
@@ -88,6 +91,7 @@ private:
     using Container = std::array<backend::Handle<backend::HwFence>, MAX_FRAME_LATENCY>;
     Container mDelayedFences{};
     uint8_t const mLatency;
+    bool const mUseFences;
     uint16_t mFrameToSkip{};
 };
 
