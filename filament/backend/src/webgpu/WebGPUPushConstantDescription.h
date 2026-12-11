@@ -33,6 +33,22 @@
 namespace filament::backend {
 
 /**
+ * The immediates set so far in the current render pass. An immediate keeps its value for the rest
+ * of the pass, across pipeline changes, so setting it again to the same value can be skipped.
+ */
+class WebGPUPassImmediates {
+public:
+    void reset() noexcept { mSetMask = 0; }
+
+    // Records the 4-byte value at offset. Returns false if the pass already has that value there.
+    bool update(uint32_t offset, uint32_t value) noexcept;
+
+private:
+    std::array<uint32_t, 16> mValues{};
+    uint32_t mSetMask = 0; // bit i is set once mValues[i] holds the value at offset 4 * i
+};
+
+/**
  * Emulates WebGPU immediates, which carry Filament's push constants, where the browser has none
  * (WebKit in Safari 26.x; WebKit main gained them with bug 333335).
  *
@@ -96,9 +112,11 @@ class WebGPUPushConstantDescription {
 public:
     explicit WebGPUPushConstantDescription(Program const& program);
 
-    // With a fallback, the value goes to it instead of the browser's immediates.
+    // Skips a value the pass already has (see WebGPUPassImmediates). With a fallback, the value
+    // goes to it instead of the browser's immediates.
     void setPushConstant(const wgpu::RenderPassEncoder& renderPassEncoder, ShaderStage stage,
-            uint8_t index, PushConstantVariant value, WebGPUImmediatesFallback* fallback);
+            uint8_t index, PushConstantVariant value, WebGPUPassImmediates& passImmediates,
+            WebGPUImmediatesFallback* fallback);
 
 private:
     static constexpr uint32_t ENTRY_SIZE = sizeof(uint32_t);

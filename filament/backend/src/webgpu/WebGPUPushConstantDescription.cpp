@@ -72,7 +72,7 @@ WebGPUPushConstantDescription::WebGPUPushConstantDescription(Program const& prog
 
 void WebGPUPushConstantDescription::setPushConstant(const wgpu::RenderPassEncoder& renderPassEncoder,
         ShaderStage stage, const uint8_t index, const PushConstantVariant value,
-        WebGPUImmediatesFallback* fallback) {
+        WebGPUPassImmediates& passImmediates, WebGPUImmediatesFallback* fallback) {
     auto const& description = mDescriptions[(uint8_t) stage];
     UTILS_UNUSED_IN_RELEASE auto const& types = description.types;
     assert_invariant(
@@ -93,15 +93,34 @@ void WebGPUPushConstantDescription::setPushConstant(const wgpu::RenderPassEncode
         data = std::get<bool>(value) ? 1 : 0;
     }
 
+    uint32_t const byteOffset = offset + index * ENTRY_SIZE;
+    if (!passImmediates.update(byteOffset, data)) {
+        return;
+    }
     if (fallback) {
-        fallback->setImmediates(renderPassEncoder, offset + index * ENTRY_SIZE, &data, ENTRY_SIZE);
+        fallback->setImmediates(renderPassEncoder, byteOffset, &data, ENTRY_SIZE);
         return;
     }
 #if defined(__EMSCRIPTEN__)
-    wgpuRenderPassEncoderSetImmediates(renderPassEncoder.Get(), offset + index * ENTRY_SIZE, &data, ENTRY_SIZE);
+    wgpuRenderPassEncoderSetImmediates(renderPassEncoder.Get(), byteOffset, &data, ENTRY_SIZE);
 #else
-    renderPassEncoder.SetImmediates(offset + index * ENTRY_SIZE, &data, ENTRY_SIZE);
+    renderPassEncoder.SetImmediates(byteOffset, &data, ENTRY_SIZE);
 #endif
+}
+
+bool WebGPUPassImmediates::update(uint32_t const offset, uint32_t const value) noexcept {
+    assert_invariant(offset % sizeof(uint32_t) == 0);
+    uint32_t const word = offset / sizeof(uint32_t);
+    if (word >= mValues.size()) {
+        return true;
+    }
+    uint32_t const bit = 1u << word;
+    if ((mSetMask & bit) && mValues[word] == value) {
+        return false;
+    }
+    mValues[word] = value;
+    mSetMask |= bit;
+    return true;
 }
 
 bool WebGPUImmediatesFallback::isNeeded() noexcept {

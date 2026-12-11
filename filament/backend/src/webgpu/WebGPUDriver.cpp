@@ -1747,6 +1747,7 @@ void WebGPUDriver::beginRenderPass(Handle<HwRenderTarget> renderTargetHandle,
             customDepthStencilMsaaSidecarTextureView);
 
     mRenderPassEncoder = commandEncoder.BeginRenderPass(&renderPassDescriptor);
+    mPassImmediates.reset();
     mImmediatesFallback.beginRenderPass();
 
     // TODO: there's a bug here because the webgpu viewport has the origin at top-left, whereas
@@ -1807,7 +1808,7 @@ void WebGPUDriver::setPushConstant(backend::ShaderStage stage, uint8_t index,
     assert_invariant(mRenderPassEncoder && "Should be called within a renderpass");
     assert_invariant(mPipelineState.program && "Expect a program when writing to push constants");
     mPipelineState.program->pushConstantDescription.setPushConstant(mRenderPassEncoder, stage,
-            index, value,
+            index, value, mPassImmediates,
             mPipelineState.program->immediatesFallback ? &mImmediatesFallback : nullptr);
 }
 
