@@ -18,8 +18,12 @@
 
 #include <utils/FixedCapacityVector.h>
 #include <utils/Logger.h>
+#include <utils/debug.h>
 
 #include <webgpu/webgpu_cpp.h>
+
+#include <algorithm>
+#include <cstring>
 
 // https://issues.chromium.org/issues/507581790
 // Manual polyfill pending upstream fix.
@@ -33,6 +37,11 @@ EM_JS(void, wgpuRenderPassEncoderSetImmediates, (WGPURenderPassEncoder passEncod
         const buffer = HEAPU8.slice(data, data + size);
         encoder.setImmediates(offset, buffer);
     }
+})
+
+EM_JS(int, filamentBrowserLacksImmediates, (), {
+    return (typeof GPURenderPassEncoder !== 'undefined' &&
+            !('setImmediates' in GPURenderPassEncoder.prototype)) ? 1 : 0;
 })
 #endif
 
@@ -62,7 +71,8 @@ WebGPUPushConstantDescription::WebGPUPushConstantDescription(Program const& prog
 }
 
 void WebGPUPushConstantDescription::setPushConstant(const wgpu::RenderPassEncoder& renderPassEncoder,
-        ShaderStage stage, const uint8_t index, const PushConstantVariant value) {
+        ShaderStage stage, const uint8_t index, const PushConstantVariant value,
+        WebGPUImmediatesFallback* fallback) {
     auto const& description = mDescriptions[(uint8_t) stage];
     UTILS_UNUSED_IN_RELEASE auto const& types = description.types;
     assert_invariant(
@@ -83,11 +93,121 @@ void WebGPUPushConstantDescription::setPushConstant(const wgpu::RenderPassEncode
         data = std::get<bool>(value) ? 1 : 0;
     }
 
+    if (fallback) {
+        fallback->setImmediates(renderPassEncoder, offset + index * ENTRY_SIZE, &data, ENTRY_SIZE);
+        return;
+    }
 #if defined(__EMSCRIPTEN__)
     wgpuRenderPassEncoderSetImmediates(renderPassEncoder.Get(), offset + index * ENTRY_SIZE, &data, ENTRY_SIZE);
 #else
     renderPassEncoder.SetImmediates(offset + index * ENTRY_SIZE, &data, ENTRY_SIZE);
 #endif
+}
+
+bool WebGPUImmediatesFallback::isNeeded() noexcept {
+#if defined(__EMSCRIPTEN__)
+    static bool const needed = filamentBrowserLacksImmediates() != 0;
+    return needed;
+#else
+    return false;
+#endif
+}
+
+void WebGPUImmediatesFallback::initialize(wgpu::Device const& device,
+        uint32_t const minUniformBufferOffsetAlignment) {
+    mDevice = device;
+    mQueue = device.GetQueue();
+    mSlotStride = std::max(256u, minUniformBufferOffsetAlignment);
+    wgpu::BindGroupLayoutEntry const entry{
+        .binding = 0,
+        .visibility = wgpu::ShaderStage::Vertex | wgpu::ShaderStage::Fragment,
+        .buffer = { .type = wgpu::BufferBindingType::Uniform, .hasDynamicOffset = true },
+    };
+    wgpu::BindGroupLayoutDescriptor const layoutDescriptor{
+        .label = "immediates_fallback",
+        .entryCount = 1,
+        .entries = &entry,
+    };
+    mLayout = device.CreateBindGroupLayout(&layoutDescriptor);
+    wgpu::BindGroupLayoutDescriptor const emptyDescriptor{ .label = "immediates_fallback_empty" };
+    mEmptyLayout = device.CreateBindGroupLayout(&emptyDescriptor);
+    grow();
+}
+
+void WebGPUImmediatesFallback::beginRenderPass() noexcept {
+    mPassBlock.fill(0);
+    mBoundSlot = NO_SLOT;
+}
+
+void WebGPUImmediatesFallback::setImmediates(wgpu::RenderPassEncoder const& encoder,
+        uint32_t const offset, void const* data, size_t const size) {
+    assert_invariant(mBindGroup);
+    assert_invariant(offset % 4 == 0 && size % 4 == 0 && offset + size <= BLOCK_SIZE);
+    std::memcpy(reinterpret_cast<uint8_t*>(mPassBlock.data()) + offset, data, size);
+    uint32_t const slot = findOrAddSlot();
+    if (slot != mBoundSlot) {
+        uint32_t const dynamicOffset = slot * mSlotStride;
+        encoder.SetBindGroup(BIND_GROUP_INDEX, mBindGroup, 1, &dynamicOffset);
+        mBoundSlot = slot;
+    }
+}
+
+size_t WebGPUImmediatesFallback::BlockHash::operator()(Block const& block) const noexcept {
+    uint32_t hash = 2166136261u;
+    for (uint32_t const word: block) {
+        hash = (hash ^ word) * 16777619u;
+    }
+    return hash;
+}
+
+uint32_t WebGPUImmediatesFallback::findOrAddSlot() {
+    if (mBoundSlot != NO_SLOT && mBlocks[mBoundSlot] == mPassBlock) {
+        return mBoundSlot;
+    }
+    if (auto const found = mSlots.find(mPassBlock); found != mSlots.end()) {
+        return found->second;
+    }
+    if (mBlocks.size() == mCapacity) {
+        grow();
+    }
+    uint32_t const slot = static_cast<uint32_t>(mBlocks.size());
+    mBlocks.push_back(mPassBlock);
+    mSlots.emplace(mPassBlock, slot);
+    mQueue.WriteBuffer(mBuffer, uint64_t(slot) * mSlotStride, mPassBlock.data(), BLOCK_SIZE);
+    return slot;
+}
+
+// The previous buffer stays alive for as long as recorded or in-flight commands use its bind
+// group; it is only released, never destroyed.
+void WebGPUImmediatesFallback::grow() {
+    mCapacity = mCapacity ? mCapacity * 2 : INITIAL_CAPACITY;
+    wgpu::BufferDescriptor const bufferDescriptor{
+        .label = "immediates_fallback",
+        .usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst,
+        .size = uint64_t(mCapacity) * mSlotStride,
+    };
+    mBuffer = mDevice.CreateBuffer(&bufferDescriptor);
+    if (!mBlocks.empty()) {
+        std::vector<uint8_t> contents(mBlocks.size() * mSlotStride);
+        for (size_t slot = 0; slot < mBlocks.size(); ++slot) {
+            std::memcpy(contents.data() + slot * mSlotStride, mBlocks[slot].data(), BLOCK_SIZE);
+        }
+        mQueue.WriteBuffer(mBuffer, 0, contents.data(), contents.size());
+    }
+    wgpu::BindGroupEntry const entry{
+        .binding = 0,
+        .buffer = mBuffer,
+        .offset = 0,
+        .size = BLOCK_SIZE,
+    };
+    wgpu::BindGroupDescriptor const bindGroupDescriptor{
+        .label = "immediates_fallback",
+        .layout = mLayout,
+        .entryCount = 1,
+        .entries = &entry,
+    };
+    mBindGroup = mDevice.CreateBindGroup(&bindGroupDescriptor);
+    mBoundSlot = NO_SLOT;
 }
 
 } // namespace filament::backend

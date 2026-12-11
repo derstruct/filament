@@ -128,6 +128,9 @@ WebGPUDriver::WebGPUDriver(WebGPUPlatform& platform,
                                                          .disable_heap_handle_tags
                                                : false) } {
     mDevice.GetLimits(&mDeviceLimits);
+    if (WebGPUImmediatesFallback::isNeeded()) {
+        mImmediatesFallback.initialize(mDevice, mDeviceLimits.minUniformBufferOffsetAlignment);
+    }
 
     if (driverConfig.asynchronousMode != AsynchronousMode::NONE) {
         mJobQueue = JobQueue::create();
@@ -1744,6 +1747,7 @@ void WebGPUDriver::beginRenderPass(Handle<HwRenderTarget> renderTargetHandle,
             customDepthStencilMsaaSidecarTextureView);
 
     mRenderPassEncoder = commandEncoder.BeginRenderPass(&renderPassDescriptor);
+    mImmediatesFallback.beginRenderPass();
 
     // TODO: there's a bug here because the webgpu viewport has the origin at top-left, whereas
     // filament expects it to be bottom left.
@@ -1803,7 +1807,8 @@ void WebGPUDriver::setPushConstant(backend::ShaderStage stage, uint8_t index,
     assert_invariant(mRenderPassEncoder && "Should be called within a renderpass");
     assert_invariant(mPipelineState.program && "Expect a program when writing to push constants");
     mPipelineState.program->pushConstantDescription.setPushConstant(mRenderPassEncoder, stage,
-            index, value);
+            index, value,
+            mPipelineState.program->immediatesFallback ? &mImmediatesFallback : nullptr);
 }
 
 void WebGPUDriver::insertEventMarker(char const* string) {
@@ -2280,6 +2285,14 @@ void WebGPUDriver::bindPipeline(PipelineState const& pipelineState) {
         }
         bindGroupLayouts[bindGroupLayoutCount++] =
                 handleCast<WebGPUDescriptorSetLayout>(handle)->getLayout();
+    }
+    if (program->immediatesFallback) {
+        constexpr size_t index = WebGPUImmediatesFallback::BIND_GROUP_INDEX;
+        assert_invariant(bindGroupLayoutCount <= index);
+        while (bindGroupLayoutCount < index) {
+            bindGroupLayouts[bindGroupLayoutCount++] = mImmediatesFallback.getEmptyLayout();
+        }
+        bindGroupLayouts[bindGroupLayoutCount++] = mImmediatesFallback.getLayout();
     }
     const WebGPUPipelineLayoutCache::PipelineLayoutRequest pipelineLayoutRequest{
         .label = program->name,

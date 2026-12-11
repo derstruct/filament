@@ -45,6 +45,13 @@ namespace filament::backend {
 
 namespace {
 
+// The immediates block that Tint writes for Filament's push constants, and its replacement when the
+// browser has no immediates: a uniform buffer in a bind group Filament does not otherwise use,
+// backed by WebGPUImmediatesFallback.
+constexpr std::string_view IMMEDIATE_DECLARATION = "var<immediate> ";
+constexpr std::string_view IMMEDIATE_FALLBACK_DECLARATION = "@group(3) @binding(0) var<uniform> ";
+static_assert(WebGPUImmediatesFallback::BIND_GROUP_INDEX == 3);
+
 /**
  * Creates a WebGPU shader module for a given "program" "stage". Program specialization constants
  * are applied to WGSL override initializers while preprocessing the shader source.
@@ -57,7 +64,7 @@ namespace {
  * a missing fragment or compute shader.
  */
 [[nodiscard]] wgpu::ShaderModule createShaderModule(wgpu::Device const& device,
-        Program const& program, const ShaderStage stage) {
+        Program const& program, const ShaderStage stage, bool* outImmediatesFallback) {
     const char* const programName = program.getName().c_str_safe();
     std::array<utils::FixedCapacityVector<uint8_t>, Program::SHADER_TYPE_COUNT> const&
             shaderSource = program.getShadersSource();
@@ -74,11 +81,21 @@ namespace {
     // Constants used for WebGPU buffer layouts were emitted as ordinary shader constants by
     // filamat and therefore do not appear here. Passing every Program constant to the pipeline is
     // invalid when Tint has optimized some of them out of a shader stage.
-    utils::CString const specializedSource = webgpuutils::overridesToConstants(
+    utils::CString specializedSource = webgpuutils::overridesToConstants(
             webgpuutils::specializeShaderSource(
                     std::string_view(reinterpret_cast<const char*>(sourceBytes.data()),
                             sourceBytes.size() - 1),
                     program.getSpecializationConstants()));
+    if (WebGPUImmediatesFallback::isNeeded()) {
+        std::string_view const view(specializedSource.c_str_safe(), specializedSource.size());
+        size_t const at = view.find(IMMEDIATE_DECLARATION);
+        if (at != std::string_view::npos) {
+            specializedSource.replace(at, IMMEDIATE_DECLARATION.size(),
+                    utils::CString(IMMEDIATE_FALLBACK_DECLARATION.data(),
+                            IMMEDIATE_FALLBACK_DECLARATION.size()));
+            *outImmediatesFallback = true;
+        }
+    }
     wgpu::ShaderSourceWGSL wgslDescriptor{};
     wgslDescriptor.code = wgpu::StringView(specializedSource.data(), specializedSource.size());
     const wgpu::ShaderModuleDescriptor descriptor{
@@ -168,9 +185,12 @@ namespace {
 WebGPUProgram::WebGPUProgram(wgpu::Device const& device, Program const& program)
         : HwProgram{ program.getName() }, pushConstantDescription(program) {
     // TODO: Consider creating/compiling these shaders in parallel.
-    vertexShaderModule = createShaderModule(device, program, ShaderStage::VERTEX);
-    fragmentShaderModule = createShaderModule(device, program, ShaderStage::FRAGMENT);
-    computeShaderModule = createShaderModule(device, program, ShaderStage::COMPUTE);
+    vertexShaderModule = createShaderModule(device, program, ShaderStage::VERTEX,
+            &immediatesFallback);
+    fragmentShaderModule = createShaderModule(device, program, ShaderStage::FRAGMENT,
+            &immediatesFallback);
+    computeShaderModule = createShaderModule(device, program, ShaderStage::COMPUTE,
+            &immediatesFallback);
 }
 
 }// namespace filament::backend

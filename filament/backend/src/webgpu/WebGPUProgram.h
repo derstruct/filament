@@ -36,6 +36,9 @@ public:
     WebGPUProgram(wgpu::Device const&, Program const&);
 
     WebGPUPushConstantDescription pushConstantDescription;
+    // True when the browser lacks immediates and a shader of this program reads its push
+    // constants from WebGPUImmediatesFallback's uniform buffer instead.
+    bool immediatesFallback = false;
     wgpu::ShaderModule vertexShaderModule = nullptr;
     wgpu::ShaderModule fragmentShaderModule = nullptr;
     wgpu::ShaderModule computeShaderModule = nullptr;
