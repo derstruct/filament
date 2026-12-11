@@ -74,10 +74,11 @@ namespace {
     // Constants used for WebGPU buffer layouts were emitted as ordinary shader constants by
     // filamat and therefore do not appear here. Passing every Program constant to the pipeline is
     // invalid when Tint has optimized some of them out of a shader stage.
-    utils::CString const specializedSource = webgpuutils::specializeShaderSource(
-            std::string_view(reinterpret_cast<const char*>(sourceBytes.data()),
-                    sourceBytes.size() - 1),
-            program.getSpecializationConstants());
+    utils::CString const specializedSource = webgpuutils::overridesToConstants(
+            webgpuutils::specializeShaderSource(
+                    std::string_view(reinterpret_cast<const char*>(sourceBytes.data()),
+                            sourceBytes.size() - 1),
+                    program.getSpecializationConstants()));
     wgpu::ShaderSourceWGSL wgslDescriptor{};
     wgslDescriptor.code = wgpu::StringView(specializedSource.data(), specializedSource.size());
     const wgpu::ShaderModuleDescriptor descriptor{

@@ -31,6 +31,10 @@ namespace filament::backend::webgpuutils {
 utils::CString specializeShaderSource(std::string_view source,
         Program::SpecializationConstantsInfo const& specializationConstants);
 
+// Returns a copy of the WGSL source where every override declaration with an initializer is a
+// const declaration instead. Only valid once all specialization values are baked into the source.
+utils::CString overridesToConstants(std::string_view source);
+
 } // namespace filament::backend::webgpuutils
 
 #endif // TNT_FILAMENT_BACKEND_WEBGPU_SPECIALIZATIONCONSTANTPROCESSOR_H

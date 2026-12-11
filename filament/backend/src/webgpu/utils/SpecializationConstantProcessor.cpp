@@ -19,6 +19,7 @@
 #include <utils/CString.h>
 #include <utils/Panic.h>
 
+#include <string>
 #include <string_view>
 #include <variant>
 
@@ -97,6 +98,53 @@ utils::CString specializeShaderSource(std::string_view const source,
         }
     }
     return result;
+}
+
+/**
+ * Rewrites every module-scope `override` declaration that has an initializer as a `const`
+ * declaration (dropping its @id attribute). After specializeShaderSource() every value is already
+ * in the source and no pipeline constants are passed, so this does not change the shader's meaning.
+ * It avoids WebKit's failure to evaluate an override whose initializer references another override
+ * ("Failed to evaluate override value" at pipeline creation), which Tint emits for spec-constant
+ * expressions, e.g. `override v : bool = (CONFIG_SH_BANDS_COUNT >= 2i);`.
+ */
+utils::CString overridesToConstants(std::string_view const source) {
+    std::string out;
+    out.reserve(source.size());
+    size_t lineBegin = 0;
+    while (lineBegin < source.size()) {
+        size_t lineEnd = source.find('\n', lineBegin);
+        lineEnd = lineEnd == std::string_view::npos ? source.size() : lineEnd + 1;
+        std::string_view const line = source.substr(lineBegin, lineEnd - lineBegin);
+        lineBegin = lineEnd;
+        size_t p = line.find_first_not_of(" \t");
+        if (p == std::string_view::npos) {
+            out.append(line);
+            continue;
+        }
+        size_t const indent = p;
+        if (line.substr(p, 4) == "@id(") {
+            size_t const close = line.find(')', p);
+            if (close == std::string_view::npos) {
+                out.append(line);
+                continue;
+            }
+            p = line.find_first_not_of(" \t", close + 1);
+        }
+        bool const isOverride = p != std::string_view::npos && line.substr(p, 8) == "override" &&
+                p + 8 < line.size() && (line[p + 8] == ' ' || line[p + 8] == '\t');
+        size_t const semicolon = line.find(';', p == std::string_view::npos ? 0 : p);
+        size_t const equals = line.find('=', p == std::string_view::npos ? 0 : p);
+        if (!isOverride || semicolon == std::string_view::npos ||
+                equals == std::string_view::npos || equals > semicolon) {
+            out.append(line);
+            continue;
+        }
+        out.append(line.substr(0, indent));
+        out.append("const");
+        out.append(line.substr(p + 8));
+    }
+    return utils::CString(out.data(), out.size());
 }
 
 } // namespace filament::backend::webgpuutils
